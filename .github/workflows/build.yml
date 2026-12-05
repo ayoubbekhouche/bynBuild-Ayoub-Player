@@ -21,6 +21,7 @@ jobs:
           flutter create --platforms=android --org com.ayoub --project-name ayoub_player .
           rm -rf test
           cp android_overrides/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          cp -r android_overrides/res/* android/app/src/main/res/
           mkdir -p android/app/src/main/kotlin/com/ayoub/ayoub_player
           cp android_overrides/MainActivity.kt android/app/src/main/kotlin/com/ayoub/ayoub_player/MainActivity.kt
       - run: flutter pub get
