@@ -46,6 +46,7 @@ const _s = <String, List<String>>{
   'p_vocal': ['صوت', 'Voix', 'Vocal'],
   'p_rock': ['روك', 'Rock', 'Rock'],
   'eq_hint': ['شغّل أغنية أولًا لتفعيل المعادل', "Lancez d'abord un titre pour activer l'égaliseur", 'Play a song first to enable the equalizer'],
+  'amoled': ['أسود داكن (AMOLED)', 'Noir AMOLED', 'AMOLED black'],
   'theme': ['المظهر', 'Thème', 'Theme'],
   't_sys': ['النظام', 'Système', 'System'],
   't_light': ['فاتح', 'Clair', 'Light'],
@@ -84,7 +85,7 @@ const accents = [
 class Settings extends ChangeNotifier {
   late SharedPreferences _p;
   int mode = 0, accent = 0, sort = 0;
-  bool asc = true, eqOn = false;
+  bool asc = true, eqOn = false, amoled = false;
   String lang = 'en';
   List<double> eq = [0, 0, 0, 0, 0];
 
@@ -96,23 +97,26 @@ class Settings extends ChangeNotifier {
     sort = _p.getInt('sort') ?? 0;
     asc = _p.getBool('asc') ?? true;
     eqOn = _p.getBool('eqOn') ?? false;
+    amoled = _p.getBool('amoled') ?? false;
     lang = _p.getString('lang') ?? (dl == 'ar' || dl == 'fr' ? dl : 'en');
     eq = (_p.getStringList('eq') ?? ['0', '0', '0', '0', '0']).map(double.parse).toList();
   }
 
-  void update({int? mode, int? accent, String? lang, int? sort, bool? asc, bool? eqOn, List<double>? eqGains}) {
+  void update({int? mode, int? accent, String? lang, int? sort, bool? asc, bool? eqOn, bool? amoled, List<double>? eqGains}) {
     this.mode = mode ?? this.mode;
     this.accent = accent ?? this.accent;
     this.lang = lang ?? this.lang;
     this.sort = sort ?? this.sort;
     this.asc = asc ?? this.asc;
     this.eqOn = eqOn ?? this.eqOn;
+    this.amoled = amoled ?? this.amoled;
     eq = eqGains ?? eq;
     _p.setInt('mode', this.mode);
     _p.setInt('accent', this.accent);
     _p.setInt('sort', this.sort);
     _p.setBool('asc', this.asc);
     _p.setBool('eqOn', this.eqOn);
+    _p.setBool('amoled', this.amoled);
     _p.setString('lang', this.lang);
     _p.setStringList('eq', eq.map((e) => e.toString()).toList());
     notifyListeners();

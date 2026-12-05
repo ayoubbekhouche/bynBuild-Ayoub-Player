@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:ui' show ImageFilter;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
@@ -6,7 +7,57 @@ import 'package:permission_handler/permission_handler.dart';
 import 'core.dart';
 import 'video.dart';
 
+// ---------- Glass helpers ----------
+BoxDecoration glassDeco(BuildContext c, double r, {bool on = false}) {
+  final cs = Theme.of(c).colorScheme;
+  final dark = cs.brightness == Brightness.dark;
+  return BoxDecoration(
+    color: on
+        ? cs.primary.withOpacity(0.25)
+        : (dark ? Colors.white.withOpacity(0.07) : Colors.white.withOpacity(0.55)),
+    borderRadius: BorderRadius.circular(r),
+    border: Border.all(color: dark ? Colors.white.withOpacity(0.14) : Colors.white.withOpacity(0.8)),
+  );
+}
+
+Widget glassBg(BuildContext c, Widget child) {
+  final cs = Theme.of(c).colorScheme;
+  final dark = cs.brightness == Brightness.dark;
+  final amo = dark && S.amoled;
+  return Container(
+    decoration: BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: amo
+            ? [Colors.black, cs.primary.withOpacity(0.22), Colors.black]
+            : dark
+                ? [cs.primary.withOpacity(0.35), cs.surface, cs.tertiary.withOpacity(0.25)]
+                : [cs.primaryContainer, cs.surface, cs.tertiaryContainer],
+      ),
+    ),
+    child: child,
+  );
+}
+
 // ---------- Home ----------
+class _Keep extends StatefulWidget {
+  final Widget child;
+  const _Keep(this.child);
+  @override
+  State<_Keep> createState() => _KeepState();
+}
+
+class _KeepState extends State<_Keep> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
+  }
+}
+
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
   @override
@@ -17,11 +68,18 @@ class _HomeState extends State<HomePage> {
   int tab = 0;
   bool searching = false;
   String q = '';
+  final pc = PageController();
 
   @override
   void initState() {
     super.initState();
     lib.load();
+  }
+
+  @override
+  void dispose() {
+    pc.dispose();
+    super.dispose();
   }
 
   void _tab(int i) => setState(() {
@@ -43,8 +101,8 @@ class _HomeState extends State<HomePage> {
         ),
       );
 
-  Widget _body() {
-    if (tab == 4) return SettingsView();
+  Widget _page(int t) {
+    if (t == 4) return SettingsView();
     if (lib.loading && !lib.granted) return const Center(child: CircularProgressIndicator());
     if (!lib.granted) {
       return _msg(Icons.lock_outline, tr('perm'), tr('grant'), () async {
@@ -54,7 +112,7 @@ class _HomeState extends State<HomePage> {
     }
     if (lib.error != null) return _msg(Icons.error_outline, tr('err'), tr('retry'), () => lib.load());
     final k = q.toLowerCase();
-    switch (tab) {
+    switch (t) {
       case 0:
         return SongList(sorted(lib.songs, k), header: k.isEmpty);
       case 1:
@@ -74,70 +132,91 @@ class _HomeState extends State<HomePage> {
           final sortKeys = tab == 0
               ? {0: 's_title', 1: 's_artist', 2: 's_album', 3: 's_date', 4: 's_dur', 5: 's_size'}
               : {0: 's_title', 3: 's_date', 4: 's_dur', 5: 's_size'};
-          return Scaffold(
-            appBar: AppBar(
-              title: searching
-                  ? TextField(
-                      autofocus: true,
-                      decoration: InputDecoration(hintText: tr('search'), border: InputBorder.none),
-                      onChanged: (v) => setState(() => q = v.trim()),
-                    )
-                  : (tab == 0
-                      ? Row(mainAxisSize: MainAxisSize.min, children: [
-                          ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.asset('assets/logo.png', width: 30, height: 30)),
-                          const SizedBox(width: 10),
-                          const Text('Ayoub Player'),
-                        ])
-                      : Text(titles[tab])),
-              actions: [
-                if (tab < 4)
-                  IconButton(
-                    icon: Icon(searching ? Icons.close : Icons.search),
-                    tooltip: tr('search'),
-                    onPressed: () => setState(() {
-                      searching = !searching;
-                      q = '';
-                    }),
-                  ),
-                if (tab == 0 || tab == 3)
-                  PopupMenuButton<int>(
-                    icon: const Icon(Icons.sort),
-                    tooltip: tr('sort'),
-                    onSelected: (v) {
-                      if (v == 10) {
-                        S.update(asc: true);
-                      } else if (v == 11) {
-                        S.update(asc: false);
-                      } else {
-                        S.update(sort: v);
-                      }
-                    },
-                    itemBuilder: (_) => [
-                      for (final e in sortKeys.entries)
-                        CheckedPopupMenuItem(value: e.key, checked: S.sort == e.key, child: Text(tr(e.value))),
-                      const PopupMenuDivider(),
-                      CheckedPopupMenuItem(value: 10, checked: S.asc, child: Text(tr('asc'))),
-                      CheckedPopupMenuItem(value: 11, checked: !S.asc, child: Text(tr('desc'))),
-                    ],
-                  ),
-                if (tab < 4) IconButton(icon: const Icon(Icons.refresh), onPressed: () => lib.load()),
-              ],
-            ),
-            body: _body(),
-            bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
-              MiniPlayer(),
-              NavigationBar(
-                selectedIndex: tab,
-                onDestinationSelected: _tab,
-                destinations: [
-                  NavigationDestination(icon: const Icon(Icons.music_note), label: tr('songs')),
-                  NavigationDestination(icon: const Icon(Icons.album), label: tr('albums')),
-                  NavigationDestination(icon: const Icon(Icons.person), label: tr('artists')),
-                  NavigationDestination(icon: const Icon(Icons.video_library), label: tr('videos')),
-                  NavigationDestination(icon: const Icon(Icons.settings), label: tr('settings')),
+          return glassBg(
+            context,
+            Scaffold(
+              backgroundColor: Colors.transparent,
+              appBar: AppBar(
+                backgroundColor: Colors.transparent,
+                scrolledUnderElevation: 0,
+                title: searching
+                    ? TextField(
+                        autofocus: true,
+                        decoration: InputDecoration(hintText: tr('search'), border: InputBorder.none),
+                        onChanged: (v) => setState(() => q = v.trim()),
+                      )
+                    : (tab == 0
+                        ? Row(mainAxisSize: MainAxisSize.min, children: [
+                            ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: Image.asset('assets/logo.png', width: 30, height: 30)),
+                            const SizedBox(width: 10),
+                            const Text('Ayoub Player'),
+                          ])
+                        : Text(titles[tab])),
+                actions: [
+                  if (tab < 4)
+                    IconButton(
+                      icon: Icon(searching ? Icons.close : Icons.search),
+                      tooltip: tr('search'),
+                      onPressed: () => setState(() {
+                        searching = !searching;
+                        q = '';
+                      }),
+                    ),
+                  if (tab == 0 || tab == 3)
+                    PopupMenuButton<int>(
+                      icon: const Icon(Icons.sort),
+                      tooltip: tr('sort'),
+                      onSelected: (v) {
+                        if (v == 10) {
+                          S.update(asc: true);
+                        } else if (v == 11) {
+                          S.update(asc: false);
+                        } else {
+                          S.update(sort: v);
+                        }
+                      },
+                      itemBuilder: (_) => [
+                        for (final e in sortKeys.entries)
+                          CheckedPopupMenuItem(value: e.key, checked: S.sort == e.key, child: Text(tr(e.value))),
+                        const PopupMenuDivider(),
+                        CheckedPopupMenuItem(value: 10, checked: S.asc, child: Text(tr('asc'))),
+                        CheckedPopupMenuItem(value: 11, checked: !S.asc, child: Text(tr('desc'))),
+                      ],
+                    ),
+                  if (tab < 4) IconButton(icon: const Icon(Icons.refresh), onPressed: () => lib.load()),
                 ],
               ),
-            ]),
+              body: PageView.builder(
+                controller: pc,
+                itemCount: 5,
+                onPageChanged: _tab,
+                itemBuilder: (c, i) => _Keep(_page(i)),
+              ),
+              bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
+                MiniPlayer(),
+                ClipRect(
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                    child: NavigationBar(
+                      backgroundColor: Colors.white.withOpacity(0.05),
+                      elevation: 0,
+                      selectedIndex: tab,
+                      onDestinationSelected: (i) =>
+                          pc.animateToPage(i, duration: const Duration(milliseconds: 300), curve: Curves.easeOutCubic),
+                      destinations: [
+                        NavigationDestination(icon: const Icon(Icons.music_note), label: tr('songs')),
+                        NavigationDestination(icon: const Icon(Icons.album), label: tr('albums')),
+                        NavigationDestination(icon: const Icon(Icons.person), label: tr('artists')),
+                        NavigationDestination(icon: const Icon(Icons.video_library), label: tr('videos')),
+                        NavigationDestination(icon: const Icon(Icons.settings), label: tr('settings')),
+                      ],
+                    ),
+                  ),
+                ),
+              ]),
+            ),
           );
         },
       );
@@ -203,10 +282,7 @@ class SongList extends StatelessWidget {
             final on = m.id == cur;
             return Container(
               margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-              decoration: BoxDecoration(
-                color: on ? cs.primaryContainer : cs.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(18),
-              ),
+              decoration: glassDeco(c, 18, on: on),
               child: ListTile(
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
                 contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
@@ -256,7 +332,7 @@ class GroupList extends StatelessWidget {
             borderRadius: BorderRadius.circular(20),
             onTap: () => _open(c, k, l),
             child: Container(
-              decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(20)),
+              decoration: glassDeco(c, 20),
               padding: const EdgeInsets.all(8),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Art(l.first, w: cw - 16),
@@ -278,7 +354,7 @@ class GroupList extends StatelessWidget {
         final l = g[k]!;
         return Container(
           margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-          decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(18)),
+          decoration: glassDeco(c, 18),
           child: ListTile(
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
             leading: Art(l.first, w: 52, circle: true),
@@ -299,10 +375,14 @@ class TrackPage extends StatelessWidget {
   const TrackPage(this.name, this.items, {super.key});
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(name)),
-        body: SongList(items, header: true),
-        bottomNavigationBar: MiniPlayer(),
+  Widget build(BuildContext context) => glassBg(
+        context,
+        Scaffold(
+          backgroundColor: Colors.transparent,
+          appBar: AppBar(title: Text(name), backgroundColor: Colors.transparent, scrolledUnderElevation: 0),
+          body: SongList(items, header: true),
+          bottomNavigationBar: MiniPlayer(),
+        ),
       );
 }
 
@@ -326,7 +406,7 @@ class VideoList extends StatelessWidget {
           child: Container(
             margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(18)),
+            decoration: glassDeco(c, 18),
             child: Row(children: [
               Stack(children: [
                 Art(m, w: 124, h: 72),
@@ -439,37 +519,43 @@ class MiniPlayer extends StatelessWidget {
           final i = s.data;
           if (i == null || i >= queue.length) return const SizedBox.shrink();
           final m = queue[i];
-          final cs = Theme.of(c).colorScheme;
           return Padding(
             padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
-            child: Material(
-              color: cs.primaryContainer,
+            child: ClipRRect(
               borderRadius: BorderRadius.circular(22),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => NowPlaying())),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
-                  child: Row(children: [
-                    Art(m, w: 46),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                        Text(m.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-                        Text(m.who, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(c).textTheme.bodySmall),
-                      ]),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                child: Container(
+                  decoration: glassDeco(c, 22),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => NowPlaying())),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
+                        child: Row(children: [
+                          Art(m, w: 46),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                              Text(m.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                              Text(m.who, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(c).textTheme.bodySmall),
+                            ]),
+                          ),
+                          StreamBuilder<PlayerState>(
+                            stream: player.playerStateStream,
+                            builder: (c, s) {
+                              final pl = s.data?.playing ?? false;
+                              return IconButton.filled(
+                                  icon: Icon(pl ? Icons.pause_rounded : Icons.play_arrow_rounded),
+                                  onPressed: pl ? player.pause : player.play);
+                            },
+                          ),
+                          IconButton(icon: const Icon(Icons.skip_next_rounded), onPressed: player.seekToNext),
+                        ]),
+                      ),
                     ),
-                    StreamBuilder<PlayerState>(
-                      stream: player.playerStateStream,
-                      builder: (c, s) {
-                        final pl = s.data?.playing ?? false;
-                        return IconButton.filled(
-                            icon: Icon(pl ? Icons.pause_rounded : Icons.play_arrow_rounded),
-                            onPressed: pl ? player.pause : player.play);
-                      },
-                    ),
-                    IconButton(icon: const Icon(Icons.skip_next_rounded), onPressed: player.seekToNext),
-                  ]),
+                  ),
                 ),
               ),
             ),
@@ -761,6 +847,12 @@ class SettingsView extends StatelessWidget {
             selected: {S.mode},
             onSelectionChanged: (s) => S.update(mode: s.first),
           ),
+        ),
+        SwitchListTile(
+          title: Text(tr('amoled')),
+          secondary: const Icon(Icons.brightness_2),
+          value: S.amoled,
+          onChanged: (v) => S.update(amoled: v),
         ),
         _h(c, tr('accent')),
         Padding(

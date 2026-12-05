@@ -16,10 +16,25 @@ Future<void> main() async {
   runApp(const AyoubApp());
 }
 
-ThemeData _theme(Brightness b) => ThemeData(
-      useMaterial3: true,
-      colorScheme: ColorScheme.fromSeed(seedColor: accents[S.accent], brightness: b),
+ThemeData _theme(Brightness b) {
+  var cs = ColorScheme.fromSeed(seedColor: accents[S.accent], brightness: b);
+  final amo = b == Brightness.dark && S.amoled;
+  if (amo) {
+    cs = cs.copyWith(
+      surface: Colors.black,
+      surfaceContainerLowest: Colors.black,
+      surfaceContainerLow: Colors.black,
+      surfaceContainer: const Color(0xFF080808),
+      surfaceContainerHigh: const Color(0xFF101010),
+      surfaceContainerHighest: const Color(0xFF181818),
     );
+  }
+  return ThemeData(
+    useMaterial3: true,
+    colorScheme: cs,
+    scaffoldBackgroundColor: amo ? Colors.black : null,
+  );
+}
 
 class AyoubApp extends StatelessWidget {
   const AyoubApp({super.key});
