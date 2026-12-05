@@ -12,6 +12,7 @@ Future<void> main() async {
     androidNotificationOngoing: true,
   );
   await S.load();
+  favs.load();
   initEq();
   runApp(const AyoubApp());
 }

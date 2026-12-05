@@ -10,10 +10,14 @@ import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.Executors
 
 class MainActivity : AudioServiceActivity() {
     private val pool = Executors.newFixedThreadPool(3)
+    private val artPool = Executors.newSingleThreadExecutor()
+    @Volatile private var epoch = 0
+    private val failed = HashSet<String>()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -50,6 +54,42 @@ class MainActivity : AudioServiceActivity() {
                             } catch (e: Exception) {
                             }
                             runOnUiThread { result.success(bytes) }
+                        }
+                    }
+                    "artDir" -> {
+                        val d = File(cacheDir, "art")
+                        d.mkdirs()
+                        result.success(d.absolutePath)
+                    }
+                    "art" -> {
+                        val items = call.argument<List<Map<String, Any>>>("items") ?: emptyList()
+                        if (call.argument<Boolean>("reset") == true) epoch++
+                        val my = epoch
+                        artPool.execute {
+                            val dir = File(cacheDir, "art")
+                            dir.mkdirs()
+                            for (m in items) {
+                                if (my != epoch) break
+                                try {
+                                    val key = m["key"] as String
+                                    val f = File(dir, "$key.jpg")
+                                    if (f.exists() || failed.contains(key)) continue
+                                    if (Build.VERSION.SDK_INT >= 29) {
+                                        val id = (m["id"] as Number).toLong()
+                                        try {
+                                            val bmp = contentResolver.loadThumbnail(
+                                                ContentUris.withAppendedId(
+                                                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id),
+                                                Size(400, 400), null)
+                                            f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+                                        } catch (e: Exception) {
+                                            failed.add(key)
+                                        }
+                                    }
+                                } catch (e: Exception) {
+                                }
+                            }
+                            runOnUiThread { result.success(null) }
                         }
                     }
                     "wake" -> {

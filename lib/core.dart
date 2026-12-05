@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -47,6 +48,14 @@ const _s = <String, List<String>>{
   'p_rock': ['روك', 'Rock', 'Rock'],
   'eq_hint': ['شغّل أغنية أولًا لتفعيل المعادل', "Lancez d'abord un titre pour activer l'égaliseur", 'Play a song first to enable the equalizer'],
   'amoled': ['أسود داكن (AMOLED)', 'Noir AMOLED', 'AMOLED black'],
+  'fav': ['المفضلة', 'Favoris', 'Favorites'],
+  'play_next': ['تشغيل التالي', 'Lire ensuite', 'Play next'],
+  'add_queue': ['إضافة إلى قائمة التشغيل', "Ajouter à la file d'attente", 'Add to queue'],
+  'added': ['تمت الإضافة', 'Ajouté', 'Added'],
+  'speed': ['السرعة', 'Vitesse', 'Speed'],
+  'sleep': ['مؤقت النوم', 'Minuterie', 'Sleep timer'],
+  'min': ['دقيقة', 'min', 'min'],
+  'off': ['إيقاف', 'Désactiver', 'Off'],
   'theme': ['المظهر', 'Thème', 'Theme'],
   't_sys': ['النظام', 'Système', 'System'],
   't_light': ['فاتح', 'Clair', 'Light'],
@@ -101,6 +110,9 @@ class Settings extends ChangeNotifier {
     lang = _p.getString('lang') ?? (dl == 'ar' || dl == 'fr' ? dl : 'en');
     eq = (_p.getStringList('eq') ?? ['0', '0', '0', '0', '0']).map(double.parse).toList();
   }
+
+  int getPos(int id) => _p.getInt('pos$id') ?? 0;
+  void setPos(int id, int ms) => _p.setInt('pos$id', ms);
 
   void update({int? mode, int? accent, String? lang, int? sort, bool? asc, bool? eqOn, bool? amoled, List<double>? eqGains}) {
     this.mode = mode ?? this.mode;
@@ -214,22 +226,124 @@ final eq = AndroidEqualizer();
 final player = AudioPlayer(audioPipeline: AudioPipeline(androidAudioEffects: [eq]));
 List<Media> queue = [];
 
+ConcatenatingAudioSource? _cas;
+String? _artDir;
+int _lastIdx = 0;
+
+String artKey(Media m) {
+  final s = m.album.isEmpty ? 'id${m.id}' : '${m.album}|${m.artist}';
+  var h = 2166136261;
+  for (final c in s.codeUnits) {
+    h = ((h ^ c) * 16777619) & 0xFFFFFFFF;
+  }
+  return h.toRadixString(16);
+}
+
+Media? currentMedia(int? i) {
+  if (i != null) _lastIdx = i;
+  return queue.isEmpty || _lastIdx >= queue.length ? null : queue[_lastIdx];
+}
+
+AudioSource _src(Media m) => AudioSource.uri(
+      Uri.parse(m.uri),
+      tag: MediaItem(
+        id: '${m.id}',
+        title: m.title,
+        artist: m.who,
+        album: m.albumName,
+        duration: Duration(milliseconds: m.duration),
+        artUri: _artDir == null ? null : Uri.file('$_artDir/${artKey(m)}.jpg'),
+      ),
+    );
+
+List<Map<String, Object>> _artItems(Iterable<Media> l) => [
+      for (final m in l) {'id': m.id, 'key': artKey(m)}
+    ];
+
 Future<void> playQueue(List<Media> l, int i) async {
   try {
-    queue = l;
-    await player.setAudioSource(
-      ConcatenatingAudioSource(children: [
-        for (final m in l)
-          AudioSource.uri(Uri.parse(m.uri),
-              tag: MediaItem(id: '${m.id}', title: m.title, artist: m.who, album: m.albumName)),
-      ]),
-      initialIndex: i,
-    );
+    _artDir ??= await ch.invokeMethod<String>('artDir');
+    queue = [...l];
+    _lastIdx = i;
+    final order = [...l.sublist(i), ...l.sublist(0, i)];
+    await ch.invokeMethod('art', {'items': _artItems(order.take(6)), 'reset': true});
+    ch.invokeMethod('art', {'items': _artItems(order.skip(6)), 'reset': false}).catchError((_) => null);
+    _cas = ConcatenatingAudioSource(children: [for (final m in l) _src(m)]);
+    await player.setAudioSource(_cas!, initialIndex: i);
     player.play();
   } catch (_) {
     toast(tr('play_err'));
   }
 }
+
+Future<void> enqueue(Media m, {bool next = false}) async {
+  if (_cas == null || queue.isEmpty) {
+    await playQueue([m], 0);
+    return;
+  }
+  try {
+    ch.invokeMethod('art', {'items': _artItems([m]), 'reset': false}).catchError((_) => null);
+    final at = next ? (player.currentIndex ?? -1) + 1 : queue.length;
+    queue.insert(at, m);
+    await _cas!.insert(at, _src(m));
+    toast(tr('added'));
+  } catch (_) {
+    toast(tr('play_err'));
+  }
+}
+
+Future<void> skipNext() async {
+  if (queue.isEmpty) return;
+  if (player.hasNext) {
+    await player.seekToNext();
+  } else {
+    await player.seek(Duration.zero, index: (player.effectiveIndices ?? [0]).first);
+  }
+  player.play();
+}
+
+Future<void> skipPrev() async {
+  if (queue.isEmpty) return;
+  if (player.position.inSeconds > 3) {
+    await player.seek(Duration.zero);
+  } else if (player.hasPrevious) {
+    await player.seekToPrevious();
+  } else {
+    await player.seek(Duration.zero, index: (player.effectiveIndices ?? [queue.length - 1]).last);
+  }
+  player.play();
+}
+
+// Sleep timer
+Timer? _sleepTimer;
+final sleepAt = ValueNotifier<DateTime?>(null);
+
+void startSleep(int min) {
+  _sleepTimer?.cancel();
+  if (min == 0) {
+    sleepAt.value = null;
+    return;
+  }
+  sleepAt.value = DateTime.now().add(Duration(minutes: min));
+  _sleepTimer = Timer(Duration(minutes: min), () {
+    player.pause();
+    sleepAt.value = null;
+  });
+}
+
+// Favorites
+class Favs extends ChangeNotifier {
+  Set<int> ids = {};
+  void load() => ids = (S._p.getStringList('favs') ?? []).map(int.parse).toSet();
+  bool has(int id) => ids.contains(id);
+  void toggle(int id) {
+    ids.contains(id) ? ids.remove(id) : ids.add(id);
+    S._p.setStringList('favs', ids.map((e) => '$e').toList());
+    notifyListeners();
+  }
+}
+
+final favs = Favs();
 
 double dbOf(AndroidEqualizerParameters p, double v) => v >= 0 ? v * p.maxDecibels : -v * p.minDecibels;
 

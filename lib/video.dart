@@ -27,7 +27,12 @@ class _VideoState extends State<VideoPage> {
     player.pause();
     ch.invokeMethod('wake', {'on': true});
     c = VideoPlayerController.contentUri(Uri.parse(widget.m.uri));
-    c.initialize().then((_) {
+    c.initialize().then((_) async {
+      if (!mounted) return;
+      final pos = S.getPos(widget.m.id);
+      if (pos > 5000 && pos < c.value.duration.inMilliseconds - 5000) {
+        await c.seekTo(Duration(milliseconds: pos));
+      }
       if (!mounted) return;
       setState(() => ready = true);
       c.play();
@@ -38,6 +43,10 @@ class _VideoState extends State<VideoPage> {
 
   @override
   void dispose() {
+    if (c.value.isInitialized) {
+      final p = c.value.position.inMilliseconds, d = c.value.duration.inMilliseconds;
+      S.setPos(widget.m.id, (p > 5000 && p < d - 5000) ? p : 0);
+    }
     c.dispose();
     ch.invokeMethod('wake', {'on': false});
     SystemChrome.setPreferredOrientations(DeviceOrientation.values);
@@ -207,6 +216,10 @@ class _VideoState extends State<VideoPage> {
         body: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => setState(() => show = !show),
+          onDoubleTapDown: (d) {
+            final left = d.localPosition.dx < MediaQuery.of(context).size.width / 2;
+            c.seekTo(c.value.position + Duration(seconds: left ? -10 : 10));
+          },
           child: Stack(children: [
             Center(
               child: err != null
