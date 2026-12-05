@@ -1,0 +1,696 @@
+import 'dart:math';
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:just_audio/just_audio.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'core.dart';
+import 'video.dart';
+
+// ---------- Home ----------
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
+  @override
+  State<HomePage> createState() => _HomeState();
+}
+
+class _HomeState extends State<HomePage> {
+  int tab = 0;
+  bool searching = false;
+  String q = '';
+
+  @override
+  void initState() {
+    super.initState();
+    lib.load();
+  }
+
+  void _tab(int i) => setState(() {
+        tab = i;
+        searching = false;
+        q = '';
+      });
+
+  Widget _msg(IconData i, String t, String b, VoidCallback f) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(i, size: 56),
+            const SizedBox(height: 12),
+            Text(t, textAlign: TextAlign.center),
+            const SizedBox(height: 16),
+            FilledButton(onPressed: f, child: Text(b)),
+          ]),
+        ),
+      );
+
+  Widget _body() {
+    if (tab == 4) return SettingsView();
+    if (lib.loading && !lib.granted) return const Center(child: CircularProgressIndicator());
+    if (!lib.granted) {
+      return _msg(Icons.lock_outline, tr('perm'), tr('grant'), () async {
+        await lib.load();
+        if (!lib.granted && lib.perma) openAppSettings();
+      });
+    }
+    if (lib.error != null) return _msg(Icons.error_outline, tr('err'), tr('retry'), () => lib.load());
+    final k = q.toLowerCase();
+    switch (tab) {
+      case 0:
+        return SongList(sorted(lib.songs, k), header: k.isEmpty);
+      case 1:
+        return GroupList(group(lib.songs, (m) => m.albumName), k);
+      case 2:
+        return GroupList(group(lib.songs, (m) => m.who), k);
+      default:
+        return VideoList(sorted(lib.videos, k));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([S, lib]),
+        builder: (context, _) {
+          final titles = ['Ayoub Player', tr('albums'), tr('artists'), tr('videos'), tr('settings')];
+          final sortKeys = tab == 0
+              ? {0: 's_title', 1: 's_artist', 2: 's_album', 3: 's_date', 4: 's_dur', 5: 's_size'}
+              : {0: 's_title', 3: 's_date', 4: 's_dur', 5: 's_size'};
+          return Scaffold(
+            appBar: AppBar(
+              title: searching
+                  ? TextField(
+                      autofocus: true,
+                      decoration: InputDecoration(hintText: tr('search'), border: InputBorder.none),
+                      onChanged: (v) => setState(() => q = v.trim()),
+                    )
+                  : Text(titles[tab]),
+              actions: [
+                if (tab < 4)
+                  IconButton(
+                    icon: Icon(searching ? Icons.close : Icons.search),
+                    tooltip: tr('search'),
+                    onPressed: () => setState(() {
+                      searching = !searching;
+                      q = '';
+                    }),
+                  ),
+                if (tab == 0 || tab == 3)
+                  PopupMenuButton<int>(
+                    icon: const Icon(Icons.sort),
+                    tooltip: tr('sort'),
+                    onSelected: (v) {
+                      if (v == 10) {
+                        S.update(asc: true);
+                      } else if (v == 11) {
+                        S.update(asc: false);
+                      } else {
+                        S.update(sort: v);
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      for (final e in sortKeys.entries)
+                        CheckedPopupMenuItem(value: e.key, checked: S.sort == e.key, child: Text(tr(e.value))),
+                      const PopupMenuDivider(),
+                      CheckedPopupMenuItem(value: 10, checked: S.asc, child: Text(tr('asc'))),
+                      CheckedPopupMenuItem(value: 11, checked: !S.asc, child: Text(tr('desc'))),
+                    ],
+                  ),
+                if (tab < 4) IconButton(icon: const Icon(Icons.refresh), onPressed: () => lib.load()),
+              ],
+            ),
+            body: _body(),
+            bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
+              MiniPlayer(),
+              NavigationBar(
+                selectedIndex: tab,
+                onDestinationSelected: _tab,
+                destinations: [
+                  NavigationDestination(icon: const Icon(Icons.music_note), label: tr('songs')),
+                  NavigationDestination(icon: const Icon(Icons.album), label: tr('albums')),
+                  NavigationDestination(icon: const Icon(Icons.person), label: tr('artists')),
+                  NavigationDestination(icon: const Icon(Icons.video_library), label: tr('videos')),
+                  NavigationDestination(icon: const Icon(Icons.settings), label: tr('settings')),
+                ],
+              ),
+            ]),
+          );
+        },
+      );
+}
+
+// ---------- Lists ----------
+Map<String, List<Media>> group(List<Media> l, String Function(Media) k) {
+  final r = <String, List<Media>>{};
+  for (final m in l) {
+    (r[k(m)] ??= []).add(m);
+  }
+  return r;
+}
+
+class SongList extends StatelessWidget {
+  final List<Media> items;
+  final bool header;
+  const SongList(this.items, {this.header = false, super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    if (items.isEmpty) return Center(child: Text(tr('empty')));
+    return ListView.builder(
+      addAutomaticKeepAlives: false,
+      itemCount: items.length + (header ? 1 : 0),
+      itemBuilder: (c, i) {
+        if (header && i == 0) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Row(children: [
+              Expanded(
+                child: FilledButton.icon(
+                  icon: const Icon(Icons.play_arrow),
+                  label: Text(tr('play_all')),
+                  onPressed: () => playQueue(items, 0),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.shuffle),
+                  label: Text(tr('shuffle')),
+                  onPressed: () async {
+                    await player.setShuffleModeEnabled(true);
+                    playQueue(items, Random().nextInt(items.length));
+                  },
+                ),
+              ),
+            ]),
+          );
+        }
+        final j = header ? i - 1 : i;
+        final m = items[j];
+        return ListTile(
+          leading: Art(m),
+          title: Text(m.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text('${m.who} • ${fmt(m.duration)}', maxLines: 1, overflow: TextOverflow.ellipsis),
+          onTap: () => playQueue(items, j),
+        );
+      },
+    );
+  }
+}
+
+class GroupList extends StatelessWidget {
+  final Map<String, List<Media>> g;
+  final String q;
+  const GroupList(this.g, this.q, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final keys = g.keys.where((k) => q.isEmpty || k.toLowerCase().contains(q)).toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    if (keys.isEmpty) return Center(child: Text(tr('empty')));
+    return ListView.builder(
+      addAutomaticKeepAlives: false,
+      itemCount: keys.length,
+      itemBuilder: (c, i) {
+        final k = keys[i];
+        final l = g[k]!;
+        return ListTile(
+          leading: Art(l.first),
+          title: Text(k, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text('${l.length} ${tr('tracks')}'),
+          onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => TrackPage(k, sorted(l)))),
+        );
+      },
+    );
+  }
+}
+
+class TrackPage extends StatelessWidget {
+  final String name;
+  final List<Media> items;
+  const TrackPage(this.name, this.items, {super.key});
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: Text(name)),
+        body: SongList(items, header: true),
+        bottomNavigationBar: MiniPlayer(),
+      );
+}
+
+class VideoList extends StatelessWidget {
+  final List<Media> items;
+  const VideoList(this.items, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    if (items.isEmpty) return Center(child: Text(tr('empty')));
+    return ListView.builder(
+      addAutomaticKeepAlives: false,
+      itemCount: items.length,
+      itemBuilder: (c, i) {
+        final m = items[i];
+        return ListTile(
+          leading: Art(m, w: 96, h: 56),
+          title: Text(m.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+          subtitle: Text('${fmt(m.duration)} • ${sz(m.size)}'),
+          onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => VideoPage(m))),
+        );
+      },
+    );
+  }
+}
+
+// ---------- Artwork ----------
+final _cache = <String, Uint8List?>{};
+
+class Art extends StatefulWidget {
+  final Media m;
+  final double w, h;
+  const Art(this.m, {this.w = 48, double? h, super.key}) : h = h ?? w;
+  @override
+  State<Art> createState() => _ArtState();
+}
+
+class _ArtState extends State<Art> {
+  Uint8List? bytes;
+
+  String get _k => '${widget.m.video}${widget.m.id}${widget.w > 100}';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(Art o) {
+    super.didUpdateWidget(o);
+    if (o.m.id != widget.m.id || o.m.video != widget.m.video) {
+      bytes = null;
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    final k = _k;
+    if (_cache.containsKey(k)) {
+      bytes = _cache[k];
+      return;
+    }
+    Uint8List? b;
+    try {
+      b = await ch.invokeMethod<Uint8List>('thumb', {
+        'id': widget.m.id,
+        'video': widget.m.video,
+        'size': widget.w > 100 ? 512 : 160,
+      });
+    } catch (_) {}
+    if (_cache.length > 400) _cache.clear();
+    _cache[k] = b;
+    if (mounted && k == _k) setState(() => bytes = b);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(widget.w > 100 ? 16 : 8),
+      child: SizedBox(
+        width: widget.w,
+        height: widget.h,
+        child: bytes != null
+            ? Image.memory(bytes!,
+                fit: BoxFit.cover, gaplessPlayback: true, cacheWidth: (widget.w * 2).round())
+            : Container(
+                color: cs.primaryContainer,
+                child: Icon(widget.m.video ? Icons.movie : Icons.music_note,
+                    color: cs.onPrimaryContainer, size: widget.w * 0.5),
+              ),
+      ),
+    );
+  }
+}
+
+// ---------- Mini player ----------
+class MiniPlayer extends StatelessWidget {
+  MiniPlayer({super.key});
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<int?>(
+        stream: player.currentIndexStream,
+        builder: (c, s) {
+          final i = s.data;
+          if (i == null || i >= queue.length) return const SizedBox.shrink();
+          final m = queue[i];
+          return Material(
+            color: Theme.of(c).colorScheme.surfaceContainerHigh,
+            child: InkWell(
+              onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => NowPlaying())),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                child: Row(children: [
+                  Art(m, w: 44),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                      Text(m.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      Text(m.who,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(c).textTheme.bodySmall),
+                    ]),
+                  ),
+                  StreamBuilder<PlayerState>(
+                    stream: player.playerStateStream,
+                    builder: (c, s) {
+                      final pl = s.data?.playing ?? false;
+                      return IconButton(
+                          icon: Icon(pl ? Icons.pause : Icons.play_arrow),
+                          onPressed: pl ? player.pause : player.play);
+                    },
+                  ),
+                  IconButton(icon: const Icon(Icons.skip_next), onPressed: player.seekToNext),
+                ]),
+              ),
+            ),
+          );
+        },
+      );
+}
+
+// ---------- Now playing ----------
+class Seek extends StatefulWidget {
+  const Seek({super.key});
+  @override
+  State<Seek> createState() => _SeekState();
+}
+
+class _SeekState extends State<Seek> {
+  double? drag;
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<Duration?>(
+        stream: player.durationStream,
+        builder: (c, ds) {
+          final d = (ds.data ?? Duration.zero).inMilliseconds.toDouble();
+          final mx = d > 0 ? d : 1.0;
+          return StreamBuilder<Duration>(
+            stream: player.positionStream,
+            builder: (c, ps) {
+              final p = (ps.data ?? Duration.zero).inMilliseconds.toDouble();
+              final v = (drag ?? p).clamp(0.0, mx).toDouble();
+              return Column(children: [
+                Slider(
+                  value: v,
+                  max: mx,
+                  onChanged: (x) => setState(() => drag = x),
+                  onChangeEnd: (x) {
+                    player.seek(Duration(milliseconds: x.round()));
+                    setState(() => drag = null);
+                  },
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                    Text(fmt(v.round())),
+                    Text(fmt(d.round())),
+                  ]),
+                ),
+              ]);
+            },
+          );
+        },
+      );
+}
+
+class NowPlaying extends StatelessWidget {
+  NowPlaying({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final w = min(MediaQuery.of(context).size.width - 64, 320.0);
+    return Scaffold(
+      extendBodyBehindAppBar: true,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.equalizer),
+            tooltip: tr('eq'),
+            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => EqPage())),
+          ),
+        ],
+      ),
+      body: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+              begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [cs.primaryContainer, cs.surface]),
+        ),
+        child: SafeArea(
+          child: StreamBuilder<int?>(
+            stream: player.currentIndexStream,
+            builder: (c, s) {
+              final i = s.data;
+              if (i == null || i >= queue.length) return const SizedBox();
+              final m = queue[i];
+              return SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Column(children: [
+                  const SizedBox(height: 56),
+                  Art(m, w: w),
+                  const SizedBox(height: 24),
+                  Text(m.title,
+                      maxLines: 2,
+                      textAlign: TextAlign.center,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(c).textTheme.titleLarge),
+                  const SizedBox(height: 4),
+                  Text(m.who, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  const SizedBox(height: 16),
+                  const Seek(),
+                  Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      StreamBuilder<bool>(
+                        stream: player.shuffleModeEnabledStream,
+                        builder: (c, s) {
+                          final on = s.data ?? false;
+                          return IconButton(
+                            tooltip: tr('shuffle'),
+                            icon: Icon(Icons.shuffle, color: on ? cs.primary : null),
+                            onPressed: () {
+                              player.setShuffleModeEnabled(!on);
+                              if (!on) player.shuffle();
+                            },
+                          );
+                        },
+                      ),
+                      IconButton(iconSize: 40, icon: const Icon(Icons.skip_previous), onPressed: player.seekToPrevious),
+                      StreamBuilder<PlayerState>(
+                        stream: player.playerStateStream,
+                        builder: (c, s) {
+                          final pl = s.data?.playing ?? false;
+                          return IconButton.filled(
+                              iconSize: 44,
+                              icon: Icon(pl ? Icons.pause : Icons.play_arrow),
+                              onPressed: pl ? player.pause : player.play);
+                        },
+                      ),
+                      IconButton(iconSize: 40, icon: const Icon(Icons.skip_next), onPressed: player.seekToNext),
+                      StreamBuilder<LoopMode>(
+                        stream: player.loopModeStream,
+                        builder: (c, s) {
+                          final lm = s.data ?? LoopMode.off;
+                          return IconButton(
+                            icon: Icon(lm == LoopMode.one ? Icons.repeat_one : Icons.repeat,
+                                color: lm == LoopMode.off ? null : cs.primary),
+                            onPressed: () => player.setLoopMode(
+                                LoopMode.values[(lm.index + 1) % LoopMode.values.length]),
+                          );
+                        },
+                      ),
+                    ]),
+                  ),
+                ]),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------- Equalizer ----------
+class EqPage extends StatefulWidget {
+  const EqPage({super.key});
+  @override
+  State<EqPage> createState() => _EqState();
+}
+
+class _EqState extends State<EqPage> {
+  AndroidEqualizerParameters? p;
+
+  @override
+  void initState() {
+    super.initState();
+    eq.parameters.then((v) {
+      if (mounted) setState(() => p = v);
+    });
+  }
+
+  List<double> _gains(int n) => List<double>.generate(n, (j) => j < S.eq.length ? S.eq[j] : 0.0);
+
+  void _band(int i, double v) {
+    final g = _gains(p!.bands.length);
+    g[i] = v;
+    S.update(eqGains: g);
+    p!.bands[i].setGain(dbOf(p!, v));
+    setState(() {});
+  }
+
+  void _preset(List<double> v) {
+    final n = p!.bands.length;
+    final g = List<double>.generate(n, (i) => v[n == 1 ? 0 : (i * (v.length - 1) / (n - 1)).round()]);
+    S.update(eqGains: g);
+    applyEq(p!, g);
+    setState(() {});
+  }
+
+  String _hz(double f) => f >= 1000 ? '${(f / 1000).toStringAsFixed(f % 1000 == 0 ? 0 : 1)}k' : '${f.round()}';
+
+  @override
+  Widget build(BuildContext context) {
+    final presets = {
+      'p_flat': [0.0, 0.0, 0.0, 0.0, 0.0],
+      'p_bass': [0.8, 0.5, 0.0, 0.0, 0.0],
+      'p_treble': [0.0, 0.0, 0.0, 0.5, 0.8],
+      'p_vocal': [-0.3, 0.0, 0.6, 0.4, -0.2],
+      'p_rock': [0.6, 0.3, -0.2, 0.3, 0.6],
+    };
+    return Scaffold(
+      appBar: AppBar(title: Text(tr('eq'))),
+      body: p == null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 16),
+                  Text(tr('eq_hint'), textAlign: TextAlign.center),
+                ]),
+              ),
+            )
+          : ListView(children: [
+              SwitchListTile(
+                title: Text(tr('eq_on')),
+                value: S.eqOn,
+                onChanged: (v) {
+                  eq.setEnabled(v);
+                  S.update(eqOn: v);
+                  setState(() {});
+                },
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Wrap(spacing: 8, children: [
+                  for (final e in presets.entries)
+                    ActionChip(label: Text(tr(e.key)), onPressed: () => _preset(e.value)),
+                ]),
+              ),
+              const SizedBox(height: 16),
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: Row(children: [
+                  for (var i = 0; i < p!.bands.length; i++)
+                    Expanded(
+                      child: Column(children: [
+                        Text(_hz(p!.bands[i].centerFrequency)),
+                        SizedBox(
+                          height: 220,
+                          child: RotatedBox(
+                            quarterTurns: 3,
+                            child: Slider(
+                              min: -1,
+                              max: 1,
+                              value: (i < S.eq.length ? S.eq[i] : 0.0).clamp(-1.0, 1.0).toDouble(),
+                              onChanged: S.eqOn ? (v) => _band(i, v) : null,
+                            ),
+                          ),
+                        ),
+                      ]),
+                    ),
+                ]),
+              ),
+            ]),
+    );
+  }
+}
+
+// ---------- Settings ----------
+class SettingsView extends StatelessWidget {
+  SettingsView({super.key});
+
+  Widget _h(BuildContext c, String t) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+        child: Text(t,
+            style: TextStyle(color: Theme.of(c).colorScheme.primary, fontWeight: FontWeight.bold)),
+      );
+
+  @override
+  Widget build(BuildContext c) => ListView(children: [
+        _h(c, tr('theme')),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: SegmentedButton<int>(
+            showSelectedIcon: false,
+            segments: [
+              ButtonSegment(value: 0, label: Text(tr('t_sys'))),
+              ButtonSegment(value: 1, label: Text(tr('t_light'))),
+              ButtonSegment(value: 2, label: Text(tr('t_dark'))),
+            ],
+            selected: {S.mode},
+            onSelectionChanged: (s) => S.update(mode: s.first),
+          ),
+        ),
+        _h(c, tr('accent')),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Wrap(spacing: 12, runSpacing: 12, children: [
+            for (var i = 0; i < accents.length; i++)
+              GestureDetector(
+                onTap: () => S.update(accent: i),
+                child: CircleAvatar(
+                  backgroundColor: accents[i],
+                  child: S.accent == i ? const Icon(Icons.check, color: Colors.white) : null,
+                ),
+              ),
+          ]),
+        ),
+        _h(c, tr('lang')),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: SegmentedButton<String>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: 'ar', label: Text('العربية')),
+              ButtonSegment(value: 'fr', label: Text('Français')),
+              ButtonSegment(value: 'en', label: Text('English')),
+            ],
+            selected: {S.lang},
+            onSelectionChanged: (s) => S.update(lang: s.first),
+          ),
+        ),
+        const SizedBox(height: 12),
+        ListTile(
+          leading: const Icon(Icons.equalizer),
+          title: Text(tr('eq')),
+          onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => EqPage())),
+        ),
+        const ListTile(
+          leading: Icon(Icons.info_outline),
+          title: Text('Ayoub Player'),
+          subtitle: Text('1.0.0'),
+        ),
+      ]);
+}
