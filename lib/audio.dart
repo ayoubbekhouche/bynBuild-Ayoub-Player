@@ -6,10 +6,8 @@ import 'package:just_audio/just_audio.dart';
 import 'core.dart';
 
 // ---------- Engine ----------
-// Diagnostic stability build: use just_audio's default Android audio pipeline.
-// AndroidEqualizer and native audio effects are intentionally detached because
-// they can crash on devices with incompatible audio-effect implementations.
-final player = AudioPlayer();
+final eq = AndroidEqualizer();
+final player = AudioPlayer(audioPipeline: AudioPipeline(androidAudioEffects: [eq]));
 
 /// Current playback queue (same order as the underlying audio source).
 List<Media> pq = [];
@@ -31,27 +29,7 @@ String artKey(Media m) {
 
 Media? currentMedia(int? i) {
   if (i != null) _lastIdx = i;
-  if (pq.isEmpty || _lastIdx < 0 || _lastIdx >= pq.length) return null;
-  return pq[_lastIdx];
-}
-
-/// Starts playback without allowing platform/decoder errors to become uncaught
-/// asynchronous exceptions that can take down the Flutter UI.
-Future<void> safePlay() async {
-  try {
-    await player.play();
-  } catch (e) {
-    toast(tr('play_err'));
-    debugPrint('Ayoub Player playback error: $e');
-  }
-}
-
-Future<void> safePause() async {
-  try {
-    await player.pause();
-  } catch (e) {
-    debugPrint('Ayoub Player pause error: $e');
-  }
+  return pq.isEmpty || _lastIdx >= pq.length ? null : pq[_lastIdx];
 }
 
 AudioSource _src(Media m) => AudioSource.uri(Uri.parse(m.uri));
@@ -152,9 +130,9 @@ class AyoubHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> play() => safePlay();
+  Future<void> play() => player.play();
   @override
-  Future<void> pause() => safePause();
+  Future<void> pause() => player.pause();
   @override
   Future<void> seek(Duration position) => player.seek(position);
   @override
@@ -198,21 +176,27 @@ Future<void> initAudio() async {
   try {
     _artDir = await ch.invokeMethod<String>('artDir');
   } catch (_) {}
-  // Audio effects are disabled in this stability build.
+  player.androidAudioSessionIdStream.listen((_) => applyFx());
+  eq.parameters.then((p) async {
+    await eq.setEnabled(S.eqOn);
+    await applyEq(p, S.eq);
+  });
 }
 
 Future<void> applyFx() async {
-  // Intentionally disabled in the stability build; playback must not depend
-  // on optional device-specific Android audio effects.
+  try {
+    await ch.invokeMethod('fx', {
+      'session': player.androidAudioSessionId ?? 0,
+      'on': S.fxOn,
+      'bass': S.bass,
+      'virt': S.virt,
+    });
+  } catch (_) {}
 }
 
 // ---------- Queue operations ----------
 Future<void> playQueue(List<Media> l, int i, {bool play = true, Duration? pos}) async {
   if (l.isEmpty) return;
-  if (i < 0 || i >= l.length) {
-    toast(tr('play_err'));
-    return;
-  }
   try {
     _artDir ??= await ch.invokeMethod<String>('artDir');
     restoring = !play;
@@ -224,7 +208,7 @@ Future<void> playQueue(List<Media> l, int i, {bool play = true, Duration? pos}) 
     _cas = ConcatenatingAudioSource(children: [for (final m in l) _src(m)]);
     await player.setAudioSource(_cas!, initialIndex: i, initialPosition: pos);
     _saveQueue();
-    if (play) unawaited(safePlay());
+    if (play) player.play();
     if (restoring) {
       final m = currentMedia(i);
       if (m != null) handler.mediaItem.add(_item(m));
@@ -274,7 +258,7 @@ void _afterQ() {
 
 Future<void> playAt(int i) async {
   await player.seek(Duration.zero, index: i);
-  unawaited(safePlay());
+  player.play();
 }
 
 Future<void> queueMove(int o, int n) async {
@@ -308,7 +292,7 @@ Future<void> skipNext() async {
   } else {
     await player.seek(Duration.zero, index: (player.effectiveIndices ?? [0]).first);
   }
-  unawaited(safePlay());
+  player.play();
 }
 
 Future<void> skipPrev() async {
@@ -320,7 +304,7 @@ Future<void> skipPrev() async {
   } else {
     await player.seek(Duration.zero, index: (player.effectiveIndices ?? [pq.length - 1]).last);
   }
-  unawaited(safePlay());
+  player.play();
 }
 
 // ---------- Sleep timer ----------
@@ -335,8 +319,16 @@ void startSleep(int min) {
   }
   sleepAt.value = DateTime.now().add(Duration(minutes: min));
   _sleepTimer = Timer(Duration(minutes: min), () {
-    safePause();
+    player.pause();
     sleepAt.value = null;
   });
 }
 
+// ---------- Equalizer helpers ----------
+double dbOf(AndroidEqualizerParameters p, double v) => v >= 0 ? v * p.maxDecibels : -v * p.minDecibels;
+
+Future<void> applyEq(AndroidEqualizerParameters p, List<double> f) async {
+  for (var i = 0; i < p.bands.length; i++) {
+    await p.bands[i].setGain(dbOf(p, i < f.length ? f[i] : 0.0));
+  }
+}
