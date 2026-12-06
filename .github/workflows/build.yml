@@ -16,7 +16,7 @@ jobs:
           flutter-version: '3.24.5'
           channel: stable
           cache: true
-      - name: Generate Android platform
+      - name: Generate Android platform (applicationId stays com.ayoub.ayoub_player)
         run: |
           flutter create --platforms=android --org com.ayoub --project-name ayoub_player .
           rm -rf test
@@ -24,8 +24,33 @@ jobs:
           cp -r android_overrides/res/* android/app/src/main/res/
           mkdir -p android/app/src/main/kotlin/com/ayoub/ayoub_player
           cp android_overrides/MainActivity.kt android/app/src/main/kotlin/com/ayoub/ayoub_player/MainActivity.kt
+          python3 android_overrides/patch_gradle.py
+      - name: Prepare release keystore (from GitHub Secrets, optional)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "KS_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "KS_PASS=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KS_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "KS_KEY_PASS=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "Signing with your release keystore."
+          else
+            echo "::warning::No KEYSTORE_BASE64 secret found. Building with a temporary debug key: this APK cannot update an install signed with a different key."
+          fi
       - run: flutter pub get
-      - run: flutter build apk --release --no-shrink
+      - name: Build release APK (versionCode = run number, always increasing)
+        run: flutter build apk --release --no-shrink --build-number=${{ github.run_number }}
+      - name: Verify applicationId, versionCode and signing certificate
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/aapt" dump badging "$APK" | grep -E "^package:" || true
+          "$BT/apksigner" verify --print-certs "$APK" | grep -E "SHA-256|Signer #1" || true
       - uses: actions/upload-artifact@v4
         with:
           name: AyoubPlayer-APK

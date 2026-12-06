@@ -2,6 +2,8 @@ package com.ayoub.ayoub_player
 
 import android.content.ContentUris
 import android.graphics.Bitmap
+import android.media.audiofx.BassBoost
+import android.media.audiofx.Virtualizer
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Size
@@ -18,6 +20,9 @@ class MainActivity : AudioServiceActivity() {
     private val artPool = Executors.newSingleThreadExecutor()
     @Volatile private var epoch = 0
     private val failed = HashSet<String>()
+    private var fxSession = 0
+    private var bb: BassBoost? = null
+    private var vz: Virtualizer? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -63,17 +68,19 @@ class MainActivity : AudioServiceActivity() {
                     }
                     "art" -> {
                         val items = call.argument<List<Map<String, Any>>>("items") ?: emptyList()
+                        val prio = call.argument<Boolean>("prio") == true
                         if (call.argument<Boolean>("reset") == true) epoch++
                         val my = epoch
-                        artPool.execute {
+                        val exec = if (prio) pool else artPool
+                        exec.execute {
                             val dir = File(cacheDir, "art")
                             dir.mkdirs()
                             for (m in items) {
-                                if (my != epoch) break
+                                if (!prio && my != epoch) break
                                 try {
                                     val key = m["key"] as String
                                     val f = File(dir, "$key.jpg")
-                                    if (f.exists() || failed.contains(key)) continue
+                                    if (f.exists() || synchronized(failed) { failed.contains(key) }) continue
                                     if (Build.VERSION.SDK_INT >= 29) {
                                         val id = (m["id"] as Number).toLong()
                                         try {
@@ -83,7 +90,7 @@ class MainActivity : AudioServiceActivity() {
                                                 Size(400, 400), null)
                                             f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
                                         } catch (e: Exception) {
-                                            failed.add(key)
+                                            synchronized(failed) { failed.add(key) }
                                         }
                                     }
                                 } catch (e: Exception) {
@@ -91,6 +98,33 @@ class MainActivity : AudioServiceActivity() {
                             }
                             runOnUiThread { result.success(null) }
                         }
+                    }
+                    "fx" -> {
+                        val s = (call.argument<Number>("session") ?: 0).toInt()
+                        val on = call.argument<Boolean>("on") == true
+                        val bass = (call.argument<Number>("bass") ?: 0).toInt()
+                        val virt = (call.argument<Number>("virt") ?: 0).toInt()
+                        try {
+                            if (s != 0 && s != fxSession) {
+                                try { bb?.release() } catch (e: Exception) {}
+                                try { vz?.release() } catch (e: Exception) {}
+                                bb = null
+                                vz = null
+                                fxSession = s
+                                try { bb = BassBoost(0, s) } catch (e: Exception) {}
+                                try { vz = Virtualizer(0, s) } catch (e: Exception) {}
+                            }
+                            bb?.let {
+                                if (it.getStrengthSupported()) it.setStrength(bass.toShort())
+                                it.setEnabled(on && bass > 0)
+                            }
+                            vz?.let {
+                                if (it.getStrengthSupported()) it.setStrength(virt.toShort())
+                                it.setEnabled(on && virt > 0)
+                            }
+                        } catch (e: Exception) {
+                        }
+                        result.success(null)
                     }
                     "wake" -> {
                         val on = call.argument<Boolean>("on") == true
@@ -108,8 +142,10 @@ class MainActivity : AudioServiceActivity() {
     private fun query(video: Boolean): List<Map<String, Any?>> {
         val uri = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         else MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        val cols = if (video) arrayOf("_id", "title", "duration", "date_added", "_size")
-        else arrayOf("_id", "title", "artist", "album", "duration", "date_added", "_size")
+        val q = Build.VERSION.SDK_INT >= 29
+        val folderCol = if (q) "relative_path" else "_data"
+        val cols = if (video) arrayOf("_id", "title", "duration", "date_added", "_size", folderCol)
+        else arrayOf("_id", "title", "artist", "album", "duration", "date_added", "_size", folderCol)
         val sel = if (video) null
         else "duration>=30000 AND is_ringtone=0 AND is_notification=0 AND is_alarm=0"
         val out = ArrayList<Map<String, Any?>>()
@@ -118,6 +154,9 @@ class MainActivity : AudioServiceActivity() {
                 val m = HashMap<String, Any?>()
                 m["id"] = c.getLong(0)
                 m["title"] = c.getString(1) ?: ""
+                val fi = if (video) 5 else 7
+                val raw = c.getString(fi) ?: ""
+                m["folder"] = if (q) raw else raw.substringBeforeLast('/', "")
                 if (video) {
                     m["duration"] = c.getLong(2)
                     m["added"] = c.getLong(3)

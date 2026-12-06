@@ -1,19 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:just_audio_background/just_audio_background.dart';
+import 'audio.dart';
 import 'core.dart';
-import 'pages.dart';
+import 'home.dart';
+import 'library_ui.dart';
+import 'player_ui.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await JustAudioBackground.init(
-    androidNotificationChannelId: 'com.ayoub.ayoub_player.audio',
-    androidNotificationChannelName: 'Ayoub Player',
-    androidNotificationOngoing: true,
-  );
   await S.load();
   favs.load();
-  initEq();
+  stats.load();
+  playlists.load();
+  history.load();
+  miniPlayerBuilder = () => const MiniPlayer();
+  await initAudio();
   runApp(const AyoubApp());
 }
 
@@ -34,6 +35,7 @@ ThemeData _theme(Brightness b) {
     useMaterial3: true,
     colorScheme: cs,
     scaffoldBackgroundColor: amo ? Colors.black : null,
+    snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
   );
 }
 
@@ -57,7 +59,7 @@ class AyoubApp extends StatelessWidget {
           themeMode: [ThemeMode.system, ThemeMode.light, ThemeMode.dark][S.mode],
           theme: _theme(Brightness.light),
           darkTheme: _theme(Brightness.dark),
-          home: HomePage(),
+          home: const HomePage(),
         ),
       );
 }
