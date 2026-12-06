@@ -6,8 +6,10 @@ import 'package:just_audio/just_audio.dart';
 import 'core.dart';
 
 // ---------- Engine ----------
-final eq = AndroidEqualizer();
-final player = AudioPlayer(audioPipeline: AudioPipeline(androidAudioEffects: [eq]));
+// Diagnostic stability build: use just_audio's default Android audio pipeline.
+// AndroidEqualizer and native audio effects are intentionally detached because
+// they can crash on devices with incompatible audio-effect implementations.
+final player = AudioPlayer();
 
 /// Current playback queue (same order as the underlying audio source).
 List<Media> pq = [];
@@ -196,22 +198,12 @@ Future<void> initAudio() async {
   try {
     _artDir = await ch.invokeMethod<String>('artDir');
   } catch (_) {}
-  player.androidAudioSessionIdStream.listen((_) => applyFx());
-  eq.parameters.then((p) async {
-    await eq.setEnabled(S.eqOn);
-    await applyEq(p, S.eq);
-  });
+  // Audio effects are disabled in this stability build.
 }
 
 Future<void> applyFx() async {
-  try {
-    await ch.invokeMethod('fx', {
-      'session': player.androidAudioSessionId ?? 0,
-      'on': S.fxOn,
-      'bass': S.bass,
-      'virt': S.virt,
-    });
-  } catch (_) {}
+  // Intentionally disabled in the stability build; playback must not depend
+  // on optional device-specific Android audio effects.
 }
 
 // ---------- Queue operations ----------
@@ -348,11 +340,3 @@ void startSleep(int min) {
   });
 }
 
-// ---------- Equalizer helpers ----------
-double dbOf(AndroidEqualizerParameters p, double v) => v >= 0 ? v * p.maxDecibels : -v * p.minDecibels;
-
-Future<void> applyEq(AndroidEqualizerParameters p, List<double> f) async {
-  for (var i = 0; i < p.bands.length; i++) {
-    await p.bands[i].setGain(dbOf(p, i < f.length ? f[i] : 0.0));
-  }
-}

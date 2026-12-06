@@ -407,152 +407,22 @@ class QueuePage extends StatelessWidget {
       );
 }
 
-// ---------- Equalizer & effects ----------
-class EqPage extends StatefulWidget {
+// ---------- Equalizer ----------
+// Temporarily disabled in the playback-stability build.
+class EqPage extends StatelessWidget {
   const EqPage({super.key});
-  @override
-  State<EqPage> createState() => _EqState();
-}
-
-class _EqState extends State<EqPage> {
-  AndroidEqualizerParameters? p;
 
   @override
-  void initState() {
-    super.initState();
-    eq.parameters.then((v) {
-      if (mounted) setState(() => p = v);
-    });
-  }
-
-  List<double> _gains(int n) => List<double>.generate(n, (j) => j < S.eq.length ? S.eq[j] : 0.0);
-
-  void _band(int i, double v) {
-    final g = _gains(p!.bands.length);
-    g[i] = v;
-    S.update(eqGains: g);
-    p!.bands[i].setGain(dbOf(p!, v));
-    setState(() {});
-  }
-
-  void _preset(List<double> v) {
-    final n = p!.bands.length;
-    final g = List<double>.generate(n, (i) => v[n == 1 ? 0 : (i * (v.length - 1) / (n - 1)).round()]);
-    S.update(eqGains: g);
-    applyEq(p!, g);
-    setState(() {});
-  }
-
-  String _hz(double f) => f >= 1000 ? '${(f / 1000).toStringAsFixed(f % 1000 == 0 ? 0 : 1)}k' : '${f.round()}';
-
-  Widget _fx(BuildContext c) => Container(
-        margin: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-        padding: const EdgeInsets.all(8),
-        decoration: glassDeco(c, Tk.rCard),
-        child: Column(children: [
-          SwitchListTile(
-            title: Text(tr('fx_on')),
-            value: S.fxOn,
-            onChanged: (v) {
-              S.update(fxOn: v);
-              applyFx();
-              setState(() {});
-            },
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: Text(tr('eq'))),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              'تم تعطيل المؤثرات الصوتية مؤقتاً لعزل سبب توقف التشغيل. سيعود المعادل بعد التأكد من استقرار المشغل.',
+              textAlign: TextAlign.center,
+            ),
           ),
-          ListTile(title: Text(tr('bass')), trailing: Text('${(S.bass / 10).round()}%')),
-          Slider(
-            value: S.bass / 1000,
-            onChanged: S.fxOn
-                ? (v) {
-                    S.update(bass: (v * 1000).round());
-                    applyFx();
-                    setState(() {});
-                  }
-                : null,
-          ),
-          ListTile(title: Text(tr('virt')), trailing: Text('${(S.virt / 10).round()}%')),
-          Slider(
-            value: S.virt / 1000,
-            onChanged: S.fxOn
-                ? (v) {
-                    S.update(virt: (v * 1000).round());
-                    applyFx();
-                    setState(() {});
-                  }
-                : null,
-          ),
-          Padding(padding: const EdgeInsets.all(8), child: Text(tr('fx_note'), style: Theme.of(c).textTheme.bodySmall)),
-        ]),
+        ),
       );
-
-  @override
-  Widget build(BuildContext context) {
-    final presets = {
-      'p_flat': [0.0, 0.0, 0.0, 0.0, 0.0],
-      'p_bass': [0.8, 0.5, 0.0, 0.0, 0.0],
-      'p_treble': [0.0, 0.0, 0.0, 0.5, 0.8],
-      'p_vocal': [-0.3, 0.0, 0.6, 0.4, -0.2],
-      'p_rock': [0.6, 0.3, -0.2, 0.3, 0.6],
-    };
-    return glassBg(
-      context,
-      Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppBar(title: Text(tr('eq')), backgroundColor: Colors.transparent, scrolledUnderElevation: 0),
-        body: ListView(children: [
-          if (p == null)
-            Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                const CircularProgressIndicator(),
-                const SizedBox(height: 16),
-                Text(tr('eq_hint'), textAlign: TextAlign.center),
-              ]),
-            )
-          else ...[
-            SwitchListTile(
-              title: Text(tr('eq_on')),
-              value: S.eqOn,
-              onChanged: (v) {
-                eq.setEnabled(v);
-                S.update(eqOn: v);
-                setState(() {});
-              },
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Wrap(spacing: 8, children: [
-                for (final e in presets.entries) ActionChip(label: Text(tr(e.key)), onPressed: () => _preset(e.value)),
-              ]),
-            ),
-            const SizedBox(height: 16),
-            Directionality(
-              textDirection: TextDirection.ltr,
-              child: Row(children: [
-                for (var i = 0; i < p!.bands.length; i++)
-                  Expanded(
-                    child: Column(children: [
-                      Text(_hz(p!.bands[i].centerFrequency)),
-                      SizedBox(
-                        height: 220,
-                        child: RotatedBox(
-                          quarterTurns: 3,
-                          child: Slider(
-                            min: -1,
-                            max: 1,
-                            value: (i < S.eq.length ? S.eq[i] : 0.0).clamp(-1.0, 1.0).toDouble(),
-                            onChanged: S.eqOn ? (v) => _band(i, v) : null,
-                          ),
-                        ),
-                      ),
-                    ]),
-                  ),
-              ]),
-            ),
-          ],
-          _fx(context),
-        ]),
-      ),
-    );
-  }
 }
