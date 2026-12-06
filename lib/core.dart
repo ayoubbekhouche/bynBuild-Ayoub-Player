@@ -263,17 +263,18 @@ class Library extends ChangeNotifier {
     notifyListeners();
     try {
       final st = await [Permission.audio, Permission.videos, Permission.storage, Permission.notification].request();
-      granted = (st[Permission.audio]?.isGranted ?? false) ||
-          (st[Permission.videos]?.isGranted ?? false) ||
-          (st[Permission.storage]?.isGranted ?? false);
+      final audioGranted = st[Permission.audio]?.isGranted ?? false;
+      final videoGranted = st[Permission.videos]?.isGranted ?? false;
+      final legacyGranted = st[Permission.storage]?.isGranted ?? false;
+      granted = audioGranted || videoGranted || legacyGranted;
       perma = (st[Permission.audio]?.isPermanentlyDenied ?? false) ||
           (st[Permission.videos]?.isPermanentlyDenied ?? false);
-      if (granted) {
-        songs = await _q(false);
-        videos = await _q(true);
-        byId = {for (final m in songs) m.id: m};
-        lastScan = DateTime.now();
-      }
+      // Query each MediaStore collection only when its own permission is granted.
+      // Otherwise Android 13+ can throw SecurityException for the denied type.
+      if (audioGranted || legacyGranted) songs = await _q(false);
+      if (videoGranted || legacyGranted) videos = await _q(true);
+      byId = {for (final m in songs) m.id: m};
+      lastScan = DateTime.now();
     } catch (e) {
       error = '$e';
     }

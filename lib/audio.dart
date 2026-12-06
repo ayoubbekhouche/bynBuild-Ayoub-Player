@@ -29,7 +29,27 @@ String artKey(Media m) {
 
 Media? currentMedia(int? i) {
   if (i != null) _lastIdx = i;
-  return pq.isEmpty || _lastIdx >= pq.length ? null : pq[_lastIdx];
+  if (pq.isEmpty || _lastIdx < 0 || _lastIdx >= pq.length) return null;
+  return pq[_lastIdx];
+}
+
+/// Starts playback without allowing platform/decoder errors to become uncaught
+/// asynchronous exceptions that can take down the Flutter UI.
+Future<void> safePlay() async {
+  try {
+    await player.play();
+  } catch (e) {
+    toast(tr('play_err'));
+    debugPrint('Ayoub Player playback error: $e');
+  }
+}
+
+Future<void> safePause() async {
+  try {
+    await player.pause();
+  } catch (e) {
+    debugPrint('Ayoub Player pause error: $e');
+  }
 }
 
 AudioSource _src(Media m) => AudioSource.uri(Uri.parse(m.uri));
@@ -130,9 +150,9 @@ class AyoubHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> play() => player.play();
+  Future<void> play() => safePlay();
   @override
-  Future<void> pause() => player.pause();
+  Future<void> pause() => safePause();
   @override
   Future<void> seek(Duration position) => player.seek(position);
   @override
@@ -197,6 +217,10 @@ Future<void> applyFx() async {
 // ---------- Queue operations ----------
 Future<void> playQueue(List<Media> l, int i, {bool play = true, Duration? pos}) async {
   if (l.isEmpty) return;
+  if (i < 0 || i >= l.length) {
+    toast(tr('play_err'));
+    return;
+  }
   try {
     _artDir ??= await ch.invokeMethod<String>('artDir');
     restoring = !play;
@@ -208,7 +232,7 @@ Future<void> playQueue(List<Media> l, int i, {bool play = true, Duration? pos}) 
     _cas = ConcatenatingAudioSource(children: [for (final m in l) _src(m)]);
     await player.setAudioSource(_cas!, initialIndex: i, initialPosition: pos);
     _saveQueue();
-    if (play) player.play();
+    if (play) unawaited(safePlay());
     if (restoring) {
       final m = currentMedia(i);
       if (m != null) handler.mediaItem.add(_item(m));
@@ -258,7 +282,7 @@ void _afterQ() {
 
 Future<void> playAt(int i) async {
   await player.seek(Duration.zero, index: i);
-  player.play();
+  unawaited(safePlay());
 }
 
 Future<void> queueMove(int o, int n) async {
@@ -292,7 +316,7 @@ Future<void> skipNext() async {
   } else {
     await player.seek(Duration.zero, index: (player.effectiveIndices ?? [0]).first);
   }
-  player.play();
+  unawaited(safePlay());
 }
 
 Future<void> skipPrev() async {
@@ -304,7 +328,7 @@ Future<void> skipPrev() async {
   } else {
     await player.seek(Duration.zero, index: (player.effectiveIndices ?? [pq.length - 1]).last);
   }
-  player.play();
+  unawaited(safePlay());
 }
 
 // ---------- Sleep timer ----------
@@ -319,7 +343,7 @@ void startSleep(int min) {
   }
   sleepAt.value = DateTime.now().add(Duration(minutes: min));
   _sleepTimer = Timer(Duration(minutes: min), () {
-    player.pause();
+    safePause();
     sleepAt.value = null;
   });
 }

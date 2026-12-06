@@ -59,7 +59,7 @@ class MiniPlayer extends StatelessWidget {
                                     final pl = s.data?.playing ?? false;
                                     return IconButton.filled(
                                         icon: Icon(pl ? Icons.pause_rounded : Icons.play_arrow_rounded),
-                                        onPressed: pl ? player.pause : player.play);
+                                        onPressed: pl ? safePause : safePlay);
                                   },
                                 ),
                                 IconButton(icon: const Icon(Icons.skip_next_rounded), onPressed: skipNext),
@@ -271,7 +271,7 @@ class NowPlaying extends StatelessWidget {
                               return IconButton.filled(
                                   iconSize: 44,
                                   icon: AnimatedSwitcher(duration: Tk.fast, child: Icon(pl ? Icons.pause_rounded : Icons.play_arrow_rounded, key: ValueKey(pl))),
-                                  onPressed: pl ? player.pause : player.play);
+                                  onPressed: pl ? safePause : safePlay);
                             },
                           ),
                           IconButton(iconSize: 40, icon: const Icon(Icons.skip_next_rounded), onPressed: skipNext),
